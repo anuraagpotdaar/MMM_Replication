@@ -87,7 +87,10 @@ class ModelManager:
         self.generation_thread = None
         self._gen_lock = threading.Lock()
         self._seed = 123
-        self._motion_length = 156
+        # 196 = max-length sequence (~10 s at 20 fps). Matches the long
+        # compound prompts shown on MMM's demo page; user can shorten via
+        # the Config slider for shorter motions.
+        self._motion_length = 196
 
         # MMM-relevant knobs surfaced via Config modal
         self.model = _FakeModel()
