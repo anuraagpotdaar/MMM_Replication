@@ -8,3 +8,4 @@ glove
 dataset/HumanML3D
 dataset/KIT-ML
 output
+.DS_Store

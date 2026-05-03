@@ -1,0 +1,74 @@
+{
+  "model": "MMM",
+  "device": "mps",
+  "session_started_at": 1777777177.157589,
+  "batches": [
+    {
+      "prompt": "a person walks forward then turns completely around and does a cartwheel",
+      "frames": 156,
+      "batch_ms": 1501.1210441589355,
+      "ik_ms": 0.0,
+      "model_only_ms": 1501.1210441589355,
+      "ts": 1777777407.56911
+    },
+    {
+      "prompt": "a person walks forward then turns completely around and does a cartwheel",
+      "frames": 156,
+      "batch_ms": 445.97601890563965,
+      "ik_ms": 0.0,
+      "model_only_ms": 445.97601890563965,
+      "ts": 1777777408.0153751
+    },
+    {
+      "prompt": "a person walks forward then turns completely around and does a cartwheel",
+      "frames": 156,
+      "batch_ms": 553.023099899292,
+      "ik_ms": 0.0,
+      "model_only_ms": 553.023099899292,
+      "ts": 1777777413.7766662
+    },
+    {
+      "prompt": "a person walks forward then turns completely around and does a cartwheel",
+      "frames": 156,
+      "batch_ms": 526.5569686889648,
+      "ik_ms": 0.0,
+      "model_only_ms": 526.5569686889648,
+      "ts": 1777777421.60672
+    },
+    {
+      "prompt": "a person walks forward then turns completely around and does a cartwheel",
+      "frames": 156,
+      "batch_ms": 523.9527225494385,
+      "ik_ms": 0.0,
+      "model_only_ms": 523.9527225494385,
+      "ts": 1777777429.38942
+    },
+    {
+      "prompt": "a person walks forward then turns completely around and does a cartwheel",
+      "frames": 156,
+      "batch_ms": 504.3971538543701,
+      "ik_ms": 0.0,
+      "model_only_ms": 504.3971538543701,
+      "ts": 1777777437.161804
+    }
+  ],
+  "frames_pushed": 834,
+  "frames_consumed": 634,
+  "peak_buffer_size": 200,
+  "ik_enabled": false,
+  "summary": {
+    "batches": 6,
+    "total_frames_generated": 936,
+    "frames_pushed": 834,
+    "frames_consumed": 634,
+    "peak_buffer_size": 200,
+    "session_seconds": 4278.065150976181,
+    "achieved_consume_fps": 0.1481978365512578,
+    "batch_ms_p50": 523.9527225494385,
+    "batch_ms_p95": 1501.1210441589355,
+    "batch_ms_mean": 675.8378346761068,
+    "ik_ms_mean": 0.0,
+    "model_only_ms_mean": 675.8378346761068,
+    "ik_overhead_pct": 0.0
+  }
+}

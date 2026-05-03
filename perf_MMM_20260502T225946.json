@@ -1,0 +1,14 @@
+{
+  "model": "MMM",
+  "device": "mps",
+  "session_started_at": 1777777177.157589,
+  "batches": [],
+  "frames_pushed": 0,
+  "frames_consumed": 0,
+  "peak_buffer_size": 0,
+  "ik_enabled": false,
+  "summary": {
+    "batches": 0,
+    "note": "no batches generated yet"
+  }
+}

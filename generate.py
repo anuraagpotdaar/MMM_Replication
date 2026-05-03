@@ -9,10 +9,22 @@ from exit.utils import visualize_2motions
 import options.option_transformer as option_trans
 
 
+def _get_device():
+    if torch.cuda.is_available():
+        return torch.device("cuda")
+    if torch.backends.mps.is_available():
+        return torch.device("mps")
+    return torch.device("cpu")
+
+DEVICE = _get_device()
+CLIP_DEVICE = torch.device("cpu") if DEVICE.type != "cuda" else DEVICE
+print(f"[device] motion model on {DEVICE}, CLIP on {CLIP_DEVICE}")
+
 
 ##### ---- CLIP ---- #####
-clip_model, clip_preprocess = clip.load("ViT-B/32", device=torch.device('cuda'), jit=False)  # Must set jit=False for training
-clip.model.convert_weights(clip_model)  # Actually this line is unnecessary since clip by default already on float16
+clip_model, clip_preprocess = clip.load("ViT-B/32", device=CLIP_DEVICE, jit=False)  # Must set jit=False for training
+if CLIP_DEVICE.type == "cuda":
+    clip.model.convert_weights(clip_model)  # fp16 cast — only useful on CUDA
 clip_model.eval()
 for p in clip_model.parameters():
     p.requires_grad = False
@@ -22,7 +34,7 @@ class TextCLIP(torch.nn.Module):
     def __init__(self, model) :
         super(TextCLIP, self).__init__()
         self.model = model
-        
+
     def forward(self,text):
         with torch.no_grad():
             word_emb = self.model.token_embedding(text).type(self.model.dtype)
@@ -31,7 +43,7 @@ class TextCLIP(torch.nn.Module):
             word_emb = self.model.transformer(word_emb)
             word_emb = self.model.ln_final(word_emb).permute(1, 0, 2).float()
             enctxt = self.model.encode_text(text).float()
-        return enctxt, word_emb
+        return enctxt.to(DEVICE), word_emb.to(DEVICE)
 clip_model = TextCLIP(clip_model)
 
 def get_vqvae(args, is_upper_edit):
@@ -55,21 +67,21 @@ def get_vqvae(args, is_upper_edit):
                         args.width,
                         args.depth,
                         args.dilation_growth_rate,
-                        moment={'mean': torch.from_numpy(args.mean).cuda().float(), 
-                            'std': torch.from_numpy(args.std).cuda().float()},
+                        moment={'mean': torch.from_numpy(args.mean).to(DEVICE).float(),
+                            'std': torch.from_numpy(args.std).to(DEVICE).float()},
                         sep_decoder=True)
 
 def get_maskdecoder(args, vqvae, is_upper_edit):
     tranformer = trans if not is_upper_edit else trans_uplow
     return tranformer.Text2Motion_Transformer(vqvae,
-                                num_vq=args.nb_code, 
-                                embed_dim=args.embed_dim_gpt, 
-                                clip_dim=args.clip_dim, 
-                                block_size=args.block_size, 
-                                num_layers=args.num_layers, 
-                                num_local_layer=args.num_local_layer, 
-                                n_head=args.n_head_gpt, 
-                                drop_out_rate=args.drop_out_rate, 
+                                num_vq=args.nb_code,
+                                embed_dim=args.embed_dim_gpt,
+                                clip_dim=args.clip_dim,
+                                block_size=args.block_size,
+                                num_layers=args.num_layers,
+                                num_local_layer=args.num_local_layer,
+                                n_head=args.n_head_gpt,
+                                drop_out_rate=args.drop_out_rate,
                                 fc_rate=args.ff_rate)
 
 class MMM(torch.nn.Module):
@@ -88,27 +100,27 @@ class MMM(torch.nn.Module):
                 def __init__(self, vqvae) :
                     super().__init__()
                     self.vqvae = vqvae
-                    
+
                 def forward(self, *args, **kwargs):
                     return self.vqvae(*args, **kwargs)
             self.vqvae = VQVAE_WRAPPER(self.vqvae)
         self.vqvae.eval()
-        self.vqvae.cuda()
+        self.vqvae.to(DEVICE)
 
         self.maskdecoder = get_maskdecoder(args, self.vqvae, is_upper_edit)
         ckpt = torch.load(args.resume_trans, map_location='cpu')
         self.maskdecoder.load_state_dict(ckpt['trans'], strict=True)
         self.maskdecoder.eval()
-        self.maskdecoder.cuda()
+        self.maskdecoder.to(DEVICE)
 
     def forward(self, text, lengths=-1, rand_pos=True):
         b = len(text)
-        feat_clip_text = clip.tokenize(text, truncate=True).cuda()
+        feat_clip_text = clip.tokenize(text, truncate=True).to(CLIP_DEVICE)
         feat_clip_text, word_emb = clip_model(feat_clip_text)
         index_motion = self.maskdecoder(feat_clip_text, word_emb, type="sample", m_length=lengths, rand_pos=rand_pos, if_test=False)
 
         m_token_length = torch.ceil((lengths)/4).int()
-        pred_pose_all = torch.zeros((b, 196, 263)).cuda()
+        pred_pose_all = torch.zeros((b, 196, 263)).to(DEVICE)
         for k in range(b):
             pred_pose = self.vqvae(index_motion[k:k+1, :m_token_length[k]], type='decode')
             pred_pose_all[k:k+1, :int(lengths[k].item())] = pred_pose
@@ -116,24 +128,24 @@ class MMM(torch.nn.Module):
 
     def inbetween_eval(self, base_pose, m_length, start_f, end_f, inbetween_text):
         bs, seq = base_pose.shape[:2]
-        tokens = -1*torch.ones((bs, 50), dtype=torch.long).cuda()
+        tokens = -1*torch.ones((bs, 50), dtype=torch.long).to(DEVICE)
         m_token_length = torch.ceil((m_length)/4).int()
         start_t = torch.round((start_f)/4).int()
         end_t = torch.round((end_f)/4).int()
 
         for k in range(bs):
-            index_motion = self.vqvae(base_pose[k:k+1, :m_length[k]].cuda(), type='encode')
+            index_motion = self.vqvae(base_pose[k:k+1, :m_length[k]].to(DEVICE), type='encode')
             tokens[k, :start_t[k]] = index_motion[0][:start_t[k]]
             tokens[k, end_t[k]:m_token_length[k]] = index_motion[0][end_t[k]:m_token_length[k]]
 
-        text = clip.tokenize(inbetween_text, truncate=True).cuda()
+        text = clip.tokenize(inbetween_text, truncate=True).to(CLIP_DEVICE)
         feat_clip_text, word_emb_clip = clip_model(text)
 
         mask_id = self.maskdecoder.num_vq + 2
         tokens[tokens==-1] = mask_id
-        inpaint_index = self.maskdecoder(feat_clip_text, word_emb_clip, type="sample", m_length=m_length.cuda(), token_cond=tokens)
+        inpaint_index = self.maskdecoder(feat_clip_text, word_emb_clip, type="sample", m_length=m_length.to(DEVICE), token_cond=tokens)
 
-        pred_pose_eval = torch.zeros((bs, seq, base_pose.shape[-1])).cuda()
+        pred_pose_eval = torch.zeros((bs, seq, base_pose.shape[-1])).to(DEVICE)
         for k in range(bs):
             pred_pose = self.vqvae(inpaint_index[k:k+1, :m_token_length[k]], type='decode')
             pred_pose_eval[k:k+1, :int(m_length[k].item())] = pred_pose
@@ -141,7 +153,7 @@ class MMM(torch.nn.Module):
 
     def long_range(self, text, lengths, num_transition_token=2, output='concat', index_motion=None):
         b = len(text)
-        feat_clip_text = clip.tokenize(text, truncate=True).cuda()
+        feat_clip_text = clip.tokenize(text, truncate=True).to(CLIP_DEVICE)
         feat_clip_text, word_emb = clip_model(feat_clip_text)
         if index_motion is None:
             index_motion = self.maskdecoder(feat_clip_text, word_emb, type="sample", m_length=lengths, rand_pos=False)
@@ -152,15 +164,15 @@ class MMM(torch.nn.Module):
             m_token_length = m_token_length.clone()
             m_token_length = m_token_length - 2*num_transition_token
             m_token_length[[0,-1]] += num_transition_token # first and last have transition only half
-        
+
         half_token_length = (m_token_length/2).int()
         idx_full_len = half_token_length >= 24
         half_token_length[idx_full_len] = half_token_length[idx_full_len] - 1
 
         mask_id = self.maskdecoder.num_vq + 2
-        tokens = -1*torch.ones((b-1, 50), dtype=torch.long).cuda()
+        tokens = -1*torch.ones((b-1, 50), dtype=torch.long).to(DEVICE)
         transition_train_length = []
-        
+
         for i in range(b-1):
             if output == 'concat':
                 i_index_motion = index_motion[i]
@@ -173,7 +185,7 @@ class MMM(torch.nn.Module):
                 if i == b-1:
                     i1_index_motion = index_motion[i+1, :m_token_length[i+1]]
                 else:
-                    i1_index_motion = index_motion[i+1, 
+                    i1_index_motion = index_motion[i+1,
                                                 num_transition_token:m_token_length[i+1] + num_transition_token]
             left_end = half_token_length[i]
             right_start = left_end + num_transition_token
@@ -184,10 +196,10 @@ class MMM(torch.nn.Module):
             tokens[i, right_start:end] = i1_index_motion[:half_token_length[i+1]]
             transition_train_length.append(end)
         transition_train_length = torch.tensor(transition_train_length).to(index_motion.device)
-        text = clip.tokenize(text[:-1], truncate=True).cuda()
+        text = clip.tokenize(text[:-1], truncate=True).to(CLIP_DEVICE)
         feat_clip_text, word_emb_clip = clip_model(text)
         inpaint_index = self.maskdecoder(feat_clip_text, word_emb_clip, type="sample", m_length=transition_train_length*4, token_cond=tokens, max_steps=1)
-        
+
         if output == 'concat':
             all_tokens = []
             for i in range(b-1):
@@ -214,9 +226,9 @@ class MMM(torch.nn.Module):
                         all_tokens.append(motion_token)
             all_tokens = torch.cat(all_tokens)
             pred_pose_concat = self.vqvae(all_tokens.unsqueeze(0), type='decode')
-            
+
             trans_frame = num_transition_token*4
-            pred_pose = torch.zeros((b, 196, 263)).cuda()
+            pred_pose = torch.zeros((b, 196, 263)).to(DEVICE)
             current_point = 0
             for i in range(b):
                 if i == 0:
@@ -230,7 +242,7 @@ class MMM(torch.nn.Module):
             return pred_pose
 
     def upper_edit(self, pose, m_length, upper_text, lower_mask=None):
-        pose = pose.clone().cuda().float() # bs, nb_joints, joints_dim, seq_len
+        pose = pose.clone().to(DEVICE).float() # bs, nb_joints, joints_dim, seq_len
         m_tokens_len = torch.ceil((m_length)/4)
         bs, seq = pose.shape[:2]
         max_motion_length = int(seq/4) + 1
@@ -241,11 +253,11 @@ class MMM(torch.nn.Module):
         for k in range(bs):
             target = self.vqvae(pose[k:k+1, :m_length[k]], type='encode')
             if m_tokens_len[k]+1 < max_motion_length:
-                target = torch.cat([target, 
-                                    torch.ones((1, 1, 2), dtype=int, device=target.device) * mot_end_idx, 
+                target = torch.cat([target,
+                                    torch.ones((1, 1, 2), dtype=int, device=target.device) * mot_end_idx,
                                     torch.ones((1, max_motion_length-1-m_tokens_len[k].int().item(), 2), dtype=int, device=target.device) * mot_pad_idx], axis=1)
             else:
-                target = torch.cat([target, 
+                target = torch.cat([target,
                                     torch.ones((1, 1, 2), dtype=int, device=target.device) * mot_end_idx], axis=1)
             target_lower.append(target[..., 1])
         target_lower = torch.cat(target_lower, axis=0)
@@ -261,12 +273,12 @@ class MMM(torch.nn.Module):
             target_lower_masked = target_lower
         ##################
 
-        pred_len = m_length.cuda()
+        pred_len = m_length.to(DEVICE)
         pred_tok_len = m_tokens_len
-        pred_pose_eval = torch.zeros((bs, seq, pose.shape[-1])).cuda()
+        pred_pose_eval = torch.zeros((bs, seq, pose.shape[-1])).to(DEVICE)
 
         # __upper_text__ = ['A man punches with right hand.'] * 32
-        text = clip.tokenize(upper_text, truncate=True).cuda()
+        text = clip.tokenize(upper_text, truncate=True).to(CLIP_DEVICE)
         feat_clip_text, word_emb_clip = clip_model(text)
         # index_motion = trans_encoder(feat_clip_text, idx_lower=target_lower_masked, word_emb=word_emb_clip, type="sample", m_length=pred_len, rand_pos=True, CFG=-1)
         index_motion = self.maskdecoder(feat_clip_text, target_lower_masked, word_emb_clip, type="sample", m_length=pred_len, rand_pos=True)
@@ -279,19 +291,17 @@ class MMM(torch.nn.Module):
             pred_pose_eval[i:i+1, :int(pred_len[i].item())] = pred_pose
 
         return pred_pose_eval
-    
+
 
 if __name__ == '__main__':
     args = option_trans.get_args_parser()
 
 # python generate.py --resume-pth '/home/epinyoan/git/MaskText2Motion/T2M-BD/output/vq/2023-07-19-04-17-17_12_VQVAE_20batchResetNRandom_8192_32/net_last.pth' --resume-trans '/home/epinyoan/git/MaskText2Motion/T2M-BD/output/t2m/2023-10-12-10-11-15_HML3D_45_crsAtt1lyr_40breset_WRONG_THIS_20BRESET/net_last.pth' --text 'the person crouches and walks forward.' --length 156
 
-    mmm = MMM(args).cuda()
-    pred_pose = mmm([args.text], torch.tensor([args.length]).cuda(), rand_pos=False)
+    mmm = MMM(args).to(DEVICE)
+    pred_pose = mmm([args.text], torch.tensor([args.length]).to(DEVICE), rand_pos=False)
 
     std = np.load('./exit/t2m-std.npy')
     mean = np.load('./exit/t2m-mean.npy')
     file_name = '_'.join(args.text.split(' '))+'_'+str(args.length)
     visualize_2motions(pred_pose[0].detach().cpu().numpy(), std, mean, 't2m', args.length, save_path='./output/'+file_name+'.html')
-
-
